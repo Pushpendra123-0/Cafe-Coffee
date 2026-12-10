@@ -11,7 +11,8 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+const parsedPort = Number(process.env.PORT);
+const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 const PAYMENT_SECRET =
   process.env.PAYMENT_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
 
@@ -999,7 +1000,16 @@ async function startServer() {
   }
 
   const distPath = path.resolve(__dirname, 'dist');
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);
+  const distIndexPath = path.join(distPath, 'index.html');
+  const hasDist = fs.existsSync(distIndexPath);
+  const isExplicitDev =
+    process.env.npm_lifecycle_event === 'dev' ||
+    process.argv.includes('--port');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE?.startsWith('ais-pre-')) ||
+    process.env.npm_lifecycle_event === 'start' ||
+    (hasDist && !isExplicitDev);
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -1008,15 +1018,23 @@ async function startServer() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (hasDist) {
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      res.sendFile(distIndexPath);
+    });
+  } else {
+    app.use((_req, res) => {
+      res.status(503).send('Production build missing. Run npm run build first.');
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Suman Cold Coffee Depot server running on port ${PORT}`);
+    console.log(`Suman Cold Coffee Depot server running on port ${PORT} (${isProd ? 'production' : 'development'})`);
   });
 }
 
